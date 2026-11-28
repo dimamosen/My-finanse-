@@ -25,9 +25,79 @@ $("#assetList").innerHTML=db.assets.length?db.assets.map(x=>card(x.name,`${x.qua
 let all=[...db.money.map(x=>({date:x.date,title:(x.type==="income"?"Доход: ":"Расход: ")+(x.category||""),amount:fmt(x.amount,x.currency)})),...db.shifts.map(x=>({date:x.date,title:"Рабочая смена",amount:fmt(x.salary+x.cashTips+x.cardTips)}))].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,6);
 $("#recent").innerHTML=all.length?all.map(x=>card(x.title,x.date,x.amount)).join(""):"Пока нет операций.";
 }
-$("#exportBtn").onclick=()=>{let blob=new Blob([JSON.stringify(db,null,2)],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="my-finance-backup.json";a.click();URL.revokeObjectURL(a.href)};
-$("#importBtn").onclick=()=>$("#importFile").click();
-$("#importFile").onchange=async e=>{try{let x=JSON.parse(await e.target.files[0].text());if(!x.shifts||!x.money||!x.assets)throw Error();db=x;save();alert("Резервная копия импортирована")}catch{alert("Не удалось прочитать файл резервной копии")}};
+function downloadBackup(data=db, filename="my-finance-backup.json"){
+  const backup={
+    app:"MY FINANCE",
+    version:1,
+    createdAt:new Date().toISOString(),
+    data:data
+  };
+  const blob=new Blob(
+    [JSON.stringify(backup,null,2)],
+    {type:"application/json"}
+  );
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");
+  a.href=url;
+  a.download=filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+$("#backupBtn").onclick=()=>{
+  downloadBackup();
+};
+$("#restoreBtn").onclick=()=>{
+  $("#restoreFile").click();
+};
+$("#restoreFile").onchange=async e=>{
+  const file=e.target.files?.[0];
+  if(!file)return;
+
+  try{
+    const parsed=JSON.parse(await file.text());
+    const data=parsed.data||parsed;
+
+    if(
+      !data ||
+      typeof data!=="object" ||
+      !Array.isArray(data.shifts) ||
+      !Array.isArray(data.money) ||
+      !Array.isArray(data.assets) ||
+      typeof data.currency!=="string"
+    ){
+      throw new Error("Invalid backup");
+    }
+
+    if(!confirm(
+      "Восстановить резервную копию? Текущие данные будут заменены. Перед этим будет скачана дополнительная копия."
+    ))return;
+
+    downloadBackup(db,"my-finance-before-restore.json");
+
+    db={
+      currency:data.currency,
+      shifts:data.shifts,
+      money:data.money,
+      assets:data.assets
+    };
+
+    $("#settingsForm").currency.value=db.currency;
+    $("#moneyForm").currency.value=db.currency;
+
+    save();
+
+    alert("Резервная копия успешно восстановлена!");
+
+  }catch(error){
+    alert("Ошибка: файл повреждён или имеет неправильный формат.");
+  }finally{
+    e.target.value="";
+  }
+};
+
+
 $("#clearBtn").onclick=()=>{if(confirm("Удалить все данные MY FINANCE с этого устройства? Сначала сделай экспорт.")){db={currency:db.currency,shifts:[],money:[],assets:[]};save()}};
 if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
 render();

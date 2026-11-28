@@ -59,8 +59,40 @@
 <h2>Настройки</h2><form id="settingsForm" class="panel">
 <label>Основная валюта<input name="currency" maxlength="8" placeholder="PLN" required></label>
 <button class="primary">Сохранить настройки</button></form>
-<div class="panel"><h3>Резервная копия</h3><p class="muted">Данные хранятся локально в этом браузере на этом устройстве. Экспортируй копию регулярно.</p><button id="importBtn" class="secondary">Импортировать резервную копию</button><input id="importFile" type="file" accept="application/json" hidden></div>
-<button id="clearBtn" class="danger">Удалить все данные</button>
+
+<div class="panel">
+  <h3>Резервная копия</h3>
+
+  <button type="button" id="backupBtn" class="primary">
+    Создать резервную копию
+  </button>
+
+  <label>
+    Восстановить данные из файла
+    <input
+      type="file"
+      id="restoreFile"
+      accept=".json,application/json"
+    >
+  </label>
+
+  <button type="button" id="restoreBtn" class="primary">
+    Восстановить резервную копию
+  </button>
+
+  <p class="note">
+    Резервная копия сохраняется в формате JSON.
+    Перед восстановлением будет проверен файл.
+  </p>
+</div>
+
+<div class="panel">
+  <h3>Опасная зона</h3>
+  <button id="clearBtn" class="danger">
+    Удалить все данные
+  </button>
+</div>
+
 </section>
 </main>
 <footer>MY FINANCE · Локальное хранение на устройстве</footer>

@@ -1,14 +1,17 @@
 
+"use strict";
+
 const KEY = "myfinance_v1";
-const today = () => new Date().toISOString().slice(0, 10);
 const $ = s => document.querySelector(s);
 const uid = () => crypto.randomUUID();
+const today = () => new Date().toISOString().slice(0, 10);
 
 const defaults = {
   currency: "PLN",
   shifts: [],
   money: [],
   assets: [],
+  restaurants: [],
   accounts: [
     { id: "mbank", name: "mBank", balance: 0 },
     { id: "wallet", name: "Портфель", balance: 0 },
@@ -22,36 +25,69 @@ const defaults = {
   allocations: { salary: "mbank", tips: "wallet" }
 };
 
-let oldData = {};
-try {
-  oldData = JSON.parse(localStorage.getItem(KEY) || "{}");
-} catch {
-  oldData = {};
+function loadDB() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) || "{}");
+    const data = { ...defaults, ...saved };
+
+    data.accounts = Array.isArray(data.accounts) && data.accounts.length
+      ? data.accounts.map(a => ({
+          id: a.id || uid(),
+          name: a.name || "Счёт",
+          balance: Number(a.balance || 0)
+        }))
+      : defaults.accounts.map(a => ({ ...a }));
+
+    data.shifts = Array.isArray(data.shifts) ? data.shifts : [];
+    data.money = Array.isArray(data.money) ? data.money : [];
+    data.assets = Array.isArray(data.assets) ? data.assets : [];
+    data.transfers = Array.isArray(data.transfers) ? data.transfers : [];
+    data.restaurants = Array.isArray(data.restaurants) ? data.restaurants : [];
+
+    data.categories ||= structuredClone(defaults.categories);
+    data.categories.income ||= [...defaults.categories.income];
+    data.categories.expense ||= [...defaults.categories.expense];
+    data.allocations ||= { ...defaults.allocations };
+
+    // Сохраняем совместимость со старыми операциями.
+    data.money = data.money.map(x => ({
+      ...x,
+      accountId: x.accountId || "mbank"
+    }));
+
+    // Старые активы не удаляются и не теряют цену.
+    data.assets = data.assets.map(x => ({
+      ...x,
+      quantity: Number(x.quantity || 0),
+      unit: x.unit || x.name || "",
+      quote: Number(x.quote || x.price || 0),
+      quoteCurrency: x.quoteCurrency || data.currency
+    }));
+
+    return data;
+  } catch {
+    return structuredClone(defaults);
+  }
 }
 
-let db = { ...defaults, ...oldData };
-db.accounts ||= defaults.accounts;
-db.transfers ||= [];
-db.categories ||= defaults.categories;
-db.allocations ||= defaults.allocations;
+let db = loadDB();
+let editingMoneyId = null;
+let quoteCache = {};
+let quoteUpdatedAt = null;
 
-db.accounts = db.accounts.map(a => ({
-  id: a.id || uid(),
-  name: a.name || "Счёт",
-  balance: Number(a.balance || 0)
-}));
+const fmt = (n, currency = db.currency) =>
+  `${Number(n || 0).toLocaleString("ru-RU", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  })} ${currency}`;
 
-// Миграция старых операций: сохраняем суммы и назначаем первый счёт.
-db.money = (db.money || []).map(x => ({
-  ...x,
-  accountId: x.accountId || "mbank"
-}));
-
-db.shifts ||= [];
-db.assets ||= [];
-
-const fmt = (n, c = db.currency) =>
-  `${Number(n || 0).toLocaleString("ru-RU", { maximumFractionDigits: 2 })} ${c}`;
+const escapeHTML = value => String(value ?? "").replace(/[&<>"']/g, ch => ({
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;"
+}[ch]));
 
 function save() {
   localStorage.setItem(KEY, JSON.stringify(db));
@@ -65,63 +101,104 @@ function account(id) {
 function accountBalance(id) {
   const income = db.money
     .filter(x => x.type === "income" && x.accountId === id)
-    .reduce((s, x) => s + Number(x.amount), 0);
+    .reduce((sum, x) => sum + Number(x.amount || 0), 0);
 
   const expense = db.money
     .filter(x => x.type === "expense" && x.accountId === id)
-    .reduce((s, x) => s + Number(x.amount), 0);
+    .reduce((sum, x) => sum + Number(x.amount || 0), 0);
 
   const incoming = db.transfers
     .filter(x => x.to === id)
-    .reduce((s, x) => s + Number(x.amount), 0);
+    .reduce((sum, x) => sum + Number(x.amount || 0), 0);
 
   const outgoing = db.transfers
     .filter(x => x.from === id)
-    .reduce((s, x) => s + Number(x.amount), 0);
+    .reduce((sum, x) => sum + Number(x.amount || 0), 0);
 
-  return Number(account(id)?.balance || 0) + income - expense + incoming - outgoing;
+  return Number(account(id)?.balance || 0) +
+    income - expense + incoming - outgoing;
 }
 
-function hours(s) {
-  const [a, b] = [s.start, s.end].map(x => {
-    const [h, m] = x.split(":").map(Number);
+function hours(shift) {
+  if (!shift.start || !shift.end) return Number(shift.hours || 0);
+
+  const toMinutes = value => {
+    const [h, m] = value.split(":").map(Number);
     return h * 60 + m;
-  });
-  let d = b - a;
-  if (d < 0) d += 1440;
-  return d / 60;
+  };
+
+  let difference = toMinutes(shift.end) - toMinutes(shift.start);
+  if (difference < 0) difference += 1440;
+  return difference / 60;
 }
 
-function monthItems(arr) {
-  return arr.filter(x => (x.date || "").slice(0, 7) === today().slice(0, 7));
+function monthItems(items, month = today().slice(0, 7)) {
+  return items.filter(x => (x.date || "").slice(0, 7) === month);
+}
+
+function card(title, sub, right, actions = "") {
+  return `
+    <div class="item">
+      <div class="item-content">
+        <strong>${escapeHTML(title)}</strong>
+        <small>${escapeHTML(sub)}</small>
+      </div>
+      <div style="text-align:right">
+        <strong>${escapeHTML(right)}</strong>
+        ${actions}
+      </div>
+    </div>`;
 }
 
 function tab(name) {
-  document.querySelectorAll(".view").forEach(x =>
-    x.classList.toggle("active", x.id === name)
+  document.querySelectorAll(".view").forEach(el =>
+    el.classList.toggle("active", el.id === name)
   );
-  document.querySelectorAll(".tab").forEach(x =>
-    x.classList.toggle("active", x.dataset.tab === name)
+
+  document.querySelectorAll(".tab").forEach(el =>
+    el.classList.toggle("active", el.dataset.tab === name)
   );
+
+  closeMenu();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-document.querySelectorAll(".tab").forEach(b =>
-  b.addEventListener("click", () => tab(b.dataset.tab))
-);
+/* МЕНЮ */
+
+function openMenu() {
+  $("#sideMenu")?.classList.add("open");
+  $("#menuOverlay")?.classList.add("visible");
+}
+
+function closeMenu() {
+  $("#sideMenu")?.classList.remove("open");
+  $("#menuOverlay")?.classList.remove("visible");
+}
+
+$("#menuBtn")?.addEventListener("click", openMenu);
+$("#closeMenuBtn")?.addEventListener("click", closeMenu);
+$("#menuOverlay")?.addEventListener("click", closeMenu);
+
+document.querySelectorAll(".tab").forEach(button => {
+  button.addEventListener("click", () => tab(button.dataset.tab));
+});
+
+/* ДОПОЛНИТЕЛЬНЫЕ ЭЛЕМЕНТЫ СЧЕТОВ */
 
 function addAccountInterface() {
   const moneyForm = $("#moneyForm");
   if (!moneyForm || $("#accountSelect")) return;
 
   const accountLabel = document.createElement("label");
-  accountLabel.innerHTML = `Счёт<select name="accountId" id="accountSelect"></select>`;
+  accountLabel.innerHTML =
+    'Счёт<select name="accountId" id="accountSelect"></select>';
+
   moneyForm.insertBefore(accountLabel, moneyForm.querySelector("button"));
 
-  const categoryInput = moneyForm.querySelector('[name="category"]');
-  if (categoryInput) {
-    const label = categoryInput.closest("label");
-    label.innerHTML = `Категория<select name="category" id="categorySelect"></select>`;
+  const categoryLabel = $("#categoryInput")?.closest("label");
+  if (categoryLabel) {
+    categoryLabel.innerHTML =
+      'Категория<select name="category" id="categorySelect" required></select>';
   }
 
   const transferPanel = document.createElement("div");
@@ -138,8 +215,8 @@ function addAccountInterface() {
 
   const accountPanel = document.createElement("div");
   accountPanel.innerHTML = `
-    <h2>Мои счета</h2>
-    <div id="accountList" class="list"></div>
+    <h2>Управление счетами</h2>
+    <div id="financeAccountsList" class="list"></div>
     <div class="panel">
       <h3>Добавить счёт</h3>
       <label>Название<input id="newAccountName" placeholder="Например, Revolut"></label>
@@ -160,26 +237,30 @@ function addAccountInterface() {
     const amount = Number($("#transferAmount").value);
 
     if (!from || !to || from === to || amount <= 0) {
-      alert("Проверь счета и сумму перевода.");
-      return;
+      return alert("Проверь счета и сумму перевода.");
     }
+
     if (accountBalance(from) < amount) {
-      alert("Недостаточно денег на счёте.");
-      return;
+      return alert("Недостаточно денег на счёте.");
     }
 
     db.transfers.unshift({
-      id: uid(), from, to, amount,
+      id: uid(),
+      from,
+      to,
+      amount,
       date: $("#transferDate").value || today()
     });
-    save();
+
     $("#transferAmount").value = "";
+    save();
     alert("Перевод сохранён.");
   };
 
   $("#addAccountButton").onclick = () => {
     const name = $("#newAccountName").value.trim();
     if (!name) return alert("Введи название счёта.");
+
     db.accounts.push({ id: uid(), name, balance: 0 });
     $("#newAccountName").value = "";
     save();
@@ -194,260 +275,712 @@ function addAccountInterface() {
 }
 
 function fillSelects() {
-  const options = db.accounts.map(a =>
-    `<option value="${a.id}">${a.name}</option>`
+  const accountOptions = db.accounts.map(a =>
+    `<option value="${escapeHTML(a.id)}">${escapeHTML(a.name)}</option>`
   ).join("");
 
   ["accountSelect", "transferFrom", "transferTo", "salaryAccount", "tipsAccount"]
     .forEach(id => {
       const el = $("#" + id);
       if (!el) return;
+
       const previous = el.value;
-      el.innerHTML = options;
-      if ([...el.options].some(o => o.value === previous)) el.value = previous;
+      el.innerHTML = accountOptions;
+
+      if ([...el.options].some(o => o.value === previous)) {
+        el.value = previous;
+      }
     });
 
-  const type = $("#moneyForm")?.elements.type?.value || "income";
+  const type = $("#moneyType")?.value || "income";
   const category = $("#categorySelect");
+
   if (category) {
+    const previous = category.value;
     category.innerHTML = (db.categories[type] || [])
-      .map(c => `<option>${c}</option>`).join("");
+      .map(value => `<option value="${escapeHTML(value)}">${escapeHTML(value)}</option>`)
+      .join("");
+
+    if ([...category.options].some(o => o.value === previous)) {
+      category.value = previous;
+    }
   }
 
   if ($("#salaryAccount")) $("#salaryAccount").value = db.allocations.salary;
   if ($("#tipsAccount")) $("#tipsAccount").value = db.allocations.tips;
 }
 
-function remove(arr, id) {
-  db[arr] = db[arr].filter(x => x.id !== id);
+/* РЕСТОРАНЫ */
+
+function fillRestaurants() {
+  const select = $("#shiftRestaurantSelect");
+  const filter = $("#shiftRestaurantFilter");
+
+  if (select) {
+    const previous = select.value;
+    select.innerHTML =
+      '<option value="">Выбери ресторан</option>' +
+      db.restaurants.map(name =>
+        `<option value="${escapeHTML(name)}">${escapeHTML(name)}</option>`
+      ).join("");
+
+    if (db.restaurants.includes(previous)) select.value = previous;
+  }
+
+  if (filter) {
+    const previous = filter.value || "all";
+    filter.innerHTML =
+      '<option value="all">Все рестораны</option>' +
+      db.restaurants.map(name =>
+        `<option value="${escapeHTML(name)}">${escapeHTML(name)}</option>`
+      ).join("");
+
+    if ([...filter.options].some(o => o.value === previous)) {
+      filter.value = previous;
+    }
+  }
+
+  const list = $("#restaurantList");
+  if (list) {
+    list.innerHTML = db.restaurants.length
+      ? db.restaurants.map((name, index) =>
+          card(
+            name,
+            "Ресторан",
+            "",
+            `<button type="button" data-delete-restaurant="${index}">Удалить</button>`
+          )
+        ).join("")
+      : '<div class="empty">Добавь свой первый ресторан.</div>';
+  }
+}
+
+$("#addRestaurantBtn")?.addEventListener("click", () => {
+  const input = $("#newRestaurantName");
+  const name = input.value.trim();
+
+  if (!name) return alert("Введи название ресторана.");
+  if (db.restaurants.includes(name)) return alert("Такой ресторан уже есть.");
+
+  db.restaurants.push(name);
+  input.value = "";
   save();
-}
+});
 
-function card(title, sub, right, del = "") {
-  return `<div class="item"><div><strong>${title}</strong><small>${sub}</small></div><div style="text-align:right"><strong>${right}</strong>${del}</div></div>`;
-}
+$("#restaurantList")?.addEventListener("click", event => {
+  const button = event.target.closest("[data-delete-restaurant]");
+  if (!button) return;
 
-function render() {
-  fillSelects();
+  const index = Number(button.dataset.deleteRestaurant);
+  const name = db.restaurants[index];
 
-  const mi = monthItems(db.money).filter(
-    x => (x.currency || db.currency).toUpperCase() === db.currency.toUpperCase()
+  if (db.shifts.some(s => s.workplace === name)) {
+    return alert("Нельзя удалить ресторан, к которому привязаны смены.");
+  }
+
+  if (!confirm(`Удалить ресторан «${name}»?`)) return;
+
+  db.restaurants.splice(index, 1);
+  save();
+});
+
+/* ФИЛЬТРЫ СМЕН */
+
+function filteredShifts() {
+  const month = $("#shiftMonthFilter")?.value || today().slice(0, 7);
+  const restaurant = $("#shiftRestaurantFilter")?.value || "all";
+
+  return db.shifts.filter(s =>
+    (s.date || "").slice(0, 7) === month &&
+    (restaurant === "all" || s.workplace === restaurant)
   );
-  const inc = mi.filter(x => x.type === "income").reduce((s, x) => s + Number(x.amount), 0);
-  const exp = mi.filter(x => x.type === "expense").reduce((s, x) => s + Number(x.amount), 0);
-
-  const ms = monthItems(db.shifts);
-  const hrs = ms.reduce((s, x) => s + Number(x.hours || 0), 0);
-  const tips = ms.reduce((s, x) =>
-    s + Number(x.cashTips || 0) + Number(x.cardTips || 0) - Number(x.bar || 0), 0);
-
-  if ($("#sumIncome")) $("#sumIncome").textContent = fmt(inc);
-  if ($("#sumExpense")) $("#sumExpense").textContent = fmt(exp);
-  if ($("#sumHours")) $("#sumHours").textContent = hrs.toFixed(1) + " ч";
-  if ($("#sumTips")) $("#sumTips").textContent = fmt(tips);
-  if ($("#homeCurrency")) $("#homeCurrency").textContent = "Основная валюта: " + db.currency;
-
-  const total = db.accounts.reduce((s, a) => s + accountBalance(a.id), 0);
-  if ($("#totalBalance")) $("#totalBalance").textContent = fmt(total);
-
-  if ($("#accountList")) {
-    $("#accountList").innerHTML = db.accounts.map(a =>
-      card(a.name, "Баланс счёта", fmt(accountBalance(a.id)))
-    ).join("");
-  }
-
-  if ($("#shiftList")) {
-    $("#shiftList").innerHTML = db.shifts.length
-      ? db.shifts.map(x => card(
-          `${x.date} · ${x.workplace || "Смена"}`,
-          `${x.start}–${x.end} · ${Number(x.hours || 0).toFixed(2)} ч`,
-          `Чаевые ${fmt(Number(x.cashTips || 0) + Number(x.cardTips || 0))}`,
-          `<button onclick="remove('shifts','${x.id}')">Удалить</button>`
-        )).join("")
-      : "Смен пока нет.";
-  }
-
-  if ($("#moneyList")) {
-    $("#moneyList").innerHTML = db.money.length
-      ? db.money.map(x => card(
-          `${x.type === "income" ? "Доход" : "Расход"} · ${x.category || "Без категории"}`,
-          `${x.date} · ${account(x.accountId)?.name || "Счёт не указан"}`,
-          fmt(x.amount, x.currency),
-          `<button onclick="remove('money','${x.id}')">Удалить</button>`
-        )).join("")
-      : "Операций пока нет.";
-  }
-
-  if ($("#assetList")) {
-    $("#assetList").innerHTML = db.assets.length
-      ? db.assets.map(x => card(
-          x.name, `${x.quantity} ${x.unit}`,
-          x.price ? fmt(x.quantity * x.price) : "Цена не указана",
-          `<button onclick="remove('assets','${x.id}')">Удалить</button>`
-        )).join("")
-      : "Активов пока нет.";
-  }
-
-  const all = [
-    ...db.money.map(x => ({
-      date: x.date,
-      title: `${x.type === "income" ? "Доход" : "Расход"}: ${x.category || ""}`,
-      amount: fmt(x.amount, x.currency)
-    })),
-    ...db.shifts.map(x => ({
-      date: x.date, title: "Рабочая смена",
-      amount: fmt(x.salary || 0)
-    }))
-  ].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
-
-  if ($("#recent")) {
-    $("#recent").innerHTML = all.length
-      ? all.map(x => card(x.title, x.date, x.amount)).join("")
-      : "Пока нет операций.";
-  }
 }
 
-function downloadBackup(data = db, filename = "my-finance-backup.json") {
-  const blob = new Blob([JSON.stringify({
-    app: "MY FINANCE", version: 2,
-    createdAt: new Date().toISOString(), data
-  }, null, 2)], { type: "application/json" });
+$("#shiftMonthFilter")?.addEventListener("change", render);
+$("#shiftRestaurantFilter")?.addEventListener("change", render);
 
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+/* ДОБАВЛЕНИЕ СМЕН */
 
-$("#shiftForm").date.value = today();
-$("#moneyForm").date.value = today();
-$("#moneyForm").currency.value = db.currency;
+$("#addShiftBtn")?.addEventListener("click", () => {
+  const wrap = $("#shiftFormWrap");
+  wrap.hidden = false;
+  $("#shiftForm").scrollIntoView({ behavior: "smooth", block: "start" });
+});
 
-addAccountInterface();
+$("#cancelShiftBtn")?.addEventListener("click", () => {
+  $("#shiftFormWrap").hidden = true;
+  $("#shiftForm").reset();
+  $("#shiftForm").elements.date.value = today();
+});
 
-$("#moneyForm").elements.type.addEventListener("change", fillSelects);
+$("#shiftForm").elements.date.value = today();
 
-$("#shiftForm").onsubmit = e => {
-  e.preventDefault();
-  const x = Object.fromEntries(new FormData(e.target));
+$("#shiftForm").onsubmit = event => {
+  event.preventDefault();
+
+  const x = Object.fromEntries(new FormData(event.target));
   x.id = uid();
-  ["turnover", "salary", "cashTips", "cardTips", "bar"].forEach(k => x[k] = Number(x[k] || 0));
+
+  ["turnover", "salary", "cashTips", "cardTips", "bar"].forEach(key => {
+    x[key] = Number(x[key] || 0);
+  });
+
   x.hours = hours(x);
 
-  const salary = x.salary;
-  const tips = x.cashTips + x.cardTips;
   const salaryAccount = account(db.allocations.salary);
   const tipsAccount = account(db.allocations.tips);
+  const tips = x.cashTips + x.cardTips;
 
-  if (salary > 0 && salaryAccount) {
+  if (x.salary > 0 && salaryAccount) {
     db.money.unshift({
-      id: uid(), type: "income", amount: salary,
-      currency: db.currency, category: "Зарплата",
-      date: x.date, accountId: salaryAccount.id,
-      memo: "Зарплата за смену " + x.id, shiftId: x.id
+      id: uid(),
+      type: "income",
+      amount: x.salary,
+      currency: db.currency,
+      category: "Зарплата",
+      date: x.date,
+      accountId: salaryAccount.id,
+      memo: "Зарплата за смену",
+      shiftId: x.id
     });
   }
 
   if (tips > 0 && tipsAccount) {
     db.money.unshift({
-      id: uid(), type: "income", amount: tips,
-      currency: db.currency, category: "Чаевые",
-      date: x.date, accountId: tipsAccount.id,
-      memo: "Чаевые за смену " + x.id, shiftId: x.id
+      id: uid(),
+      type: "income",
+      amount: tips,
+      currency: db.currency,
+      category: "Чаевые",
+      date: x.date,
+      accountId: tipsAccount.id,
+      memo: "Чаевые за смену",
+      shiftId: x.id
     });
   }
 
   db.shifts.unshift(x);
-  e.target.reset();
-  e.target.date.value = today();
+  event.target.reset();
+  event.target.elements.date.value = today();
+  $("#shiftFormWrap").hidden = true;
+
   save();
-  tab("home");
+  tab("shifts");
   alert("Смена сохранена.");
 };
 
-$("#moneyForm").onsubmit = e => {
-  e.preventDefault();
-  const x = Object.fromEntries(new FormData(e.target));
-  x.id = uid();
+/* ОПЕРАЦИИ: ДОХОДЫ И РАСХОДЫ */
+
+$("#moneyType").addEventListener("change", fillSelects);
+$("#moneyForm").elements.date.value = today();
+$("#moneyForm").elements.currency.value = db.currency;
+
+function openMoneyEditor(id) {
+  const item = db.money.find(x => x.id === id);
+  if (!item) return;
+
+  const type = prompt("Тип: income или expense", item.type);
+  if (type === null) return;
+  if (!["income", "expense"].includes(type)) {
+    return alert("Тип должен быть income или expense.");
+  }
+
+  const amount = prompt("Сумма", item.amount);
+  if (amount === null) return;
+  if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) {
+    return alert("Некорректная сумма.");
+  }
+
+  const category = prompt("Категория", item.category || "");
+  if (category === null) return;
+
+  const date = prompt("Дата (ГГГГ-ММ-ДД)", item.date || today());
+  if (date === null) return;
+
+  const memo = prompt("Комментарий", item.memo || "");
+  if (memo === null) return;
+
+  const accountId = prompt(
+    "ID счёта: " + db.accounts.map(a => `${a.name} = ${a.id}`).join("; "),
+    item.accountId || "mbank"
+  );
+  if (accountId === null) return;
+
+  if (!account(accountId)) return alert("Такого счёта нет.");
+
+  Object.assign(item, {
+    type,
+    amount: Number(amount),
+    category,
+    date,
+    memo,
+    accountId
+  });
+
+  save();
+}
+
+$("#moneyForm").onsubmit = event => {
+  event.preventDefault();
+
+  const x = Object.fromEntries(new FormData(event.target));
   x.amount = Number(x.amount);
   x.currency = (x.currency || db.currency).toUpperCase();
-  if (!x.accountId) return alert("Выбери счёт.");
+
+  if (!x.accountId || !account(x.accountId)) {
+    return alert("Выбери счёт.");
+  }
+
+  x.id = uid();
   db.money.unshift(x);
-  e.target.reset();
-  e.target.date.value = today();
-  e.target.currency.value = db.currency;
+
+  event.target.reset();
+  event.target.elements.date.value = today();
+  event.target.elements.currency.value = db.currency;
+
   save();
-  tab("home");
+  tab("money");
   alert("Операция сохранена.");
 };
 
-$("#assetForm").onsubmit = e => {
-  e.preventDefault();
-  const x = Object.fromEntries(new FormData(e.target));
-  x.id = uid();
-  x.quantity = Number(x.quantity);
-  x.price = Number(x.price || 0);
-  db.assets.unshift(x);
-  e.target.reset();
-  save();
-  tab("home");
-  alert("Актив сохранён.");
+/* УДАЛЕНИЕ И РЕДАКТИРОВАНИЕ */
+
+function remove(arr, id) {
+  if (arr === "money") {
+    const item = db.money.find(x => x.id === id);
+    if (!item) return;
+
+    if (!confirm("Удалить эту операцию?")) return;
+
+    db.money = db.money.filter(x => x.id !== id);
+    save();
+    return;
+  }
+
+  if (arr === "shifts") {
+    const shift = db.shifts.find(x => x.id === id);
+    if (!shift) return;
+
+    if (!confirm("Удалить смену и связанные с ней начисления зарплаты и чаевых?")) return;
+
+    db.shifts = db.shifts.filter(x => x.id !== id);
+    db.money = db.money.filter(x => x.shiftId !== id);
+    save();
+    return;
+  }
+
+  if (arr === "assets") {
+    if (!confirm("Удалить этот актив?")) return;
+    db.assets = db.assets.filter(x => x.id !== id);
+    save();
+  }
+}
+
+window.remove = remove;
+window.openMoneyEditor = openMoneyEditor;
+
+/* АКТИВЫ И КОТИРОВКИ */
+
+const assetNames = {
+  PLN: "Польский злотый",
+  EUR: "Евро",
+  USD: "Доллар США",
+  BTC: "Bitcoin",
+  ETH: "Ethereum",
+  XAU: "Золото",
+  XAG: "Серебро"
 };
 
-$("#settingsForm").currency.value = db.currency;
-$("#settingsForm").onsubmit = e => {
-  e.preventDefault();
-  db.currency = new FormData(e.target).get("currency").trim().toUpperCase();
+async function loadQuotes() {
+  const status = $("#quoteStatus");
+  if (status) status.textContent = "Обновление котировок…";
+
+  try {
+    const [ratesResponse, cryptoResponse] = await Promise.all([
+      fetch("https://api.frankfurter.app/latest?from=PLN"),
+      fetch("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=pln")
+    ]);
+
+    if (!ratesResponse.ok || !cryptoResponse.ok) {
+      throw new Error("Quote service unavailable");
+    }
+
+    const ratesData = await ratesResponse.json();
+    const cryptoData = await cryptoResponse.json();
+
+    quoteCache = {
+      PLN: 1,
+      EUR: 1 / Number(ratesData.rates.EUR),
+      USD: 1 / Number(ratesData.rates.USD),
+      BTC: Number(cryptoData.bitcoin.pln),
+      ETH: Number(cryptoData.ethereum.pln)
+    };
+
+    quoteUpdatedAt = new Date().toISOString();
+    localStorage.setItem("myfinance_quotes", JSON.stringify({
+      quotes: quoteCache,
+      updatedAt: quoteUpdatedAt
+    }));
+
+    if (status) status.textContent = "Котировки обновлены.";
+  } catch {
+    try {
+      const cached = JSON.parse(localStorage.getItem("myfinance_quotes") || "{}");
+      quoteCache = cached.quotes || {};
+      quoteUpdatedAt = cached.updatedAt || null;
+      if (status) {
+        status.textContent = quoteUpdatedAt
+          ? "Нет соединения. Используются последние сохранённые котировки."
+          : "Котировки недоступны. Проверь интернет и попробуй позже.";
+      }
+    } catch {
+      if (status) status.textContent = "Котировки сейчас недоступны.";
+    }
+  }
+
+  renderAssets();
+}
+
+function assetValue(asset) {
+  const symbol = asset.name;
+  const quantity = Number(asset.quantity || 0);
+
+  if (symbol === "PLN") return quantity;
+
+  if (quoteCache[symbol]) {
+    return quantity * quoteCache[symbol];
+  }
+
+  // Старые активы сохраняют прежнюю оценку, если котировки нет.
+  if (asset.quote && asset.quoteCurrency === db.currency) {
+    return quantity * asset.quote;
+  }
+
+  return null;
+}
+
+function renderAssets() {
+  const list = $("#assetList");
+  const homeList = $("#homeAssets");
+
+  const rows = db.assets.map(asset => {
+    const value = assetValue(asset);
+    const label = assetNames[asset.name] || asset.name;
+    const quoteText = value === null
+      ? "Котировка недоступна"
+      : fmt(value);
+
+    return card(
+      `${label} (${asset.name})`,
+      `Количество: ${asset.quantity}`,
+      quoteText,
+      `<button type="button" onclick="remove('assets','${asset.id}')">Удалить</button>`
+    );
+  });
+
+  if (list) {
+    list.innerHTML = rows.length
+      ? rows.join("")
+      : '<div class="empty">Активов пока нет.</div>';
+  }
+
+  if (homeList) {
+    homeList.innerHTML = rows.length
+      ? rows.join("")
+      : '<div class="empty">Инвестиционных активов пока нет.</div>';
+  }
+
+  const status = $("#quoteStatus");
+  if (status && quoteUpdatedAt) {
+    status.textContent =
+      "Последнее обновление котировок: " +
+      new Date(quoteUpdatedAt).toLocaleString("ru-RU");
+  }
+}
+
+$("#assetForm").onsubmit = event => {
+  event.preventDefault();
+
+  const x = Object.fromEntries(new FormData(event.target));
+  x.id = uid();
+  x.quantity = Number(x.quantity);
+  x.unit = x.name;
+  x.quote = 0;
+  x.quoteCurrency = "PLN";
+
+  const existing = db.assets.find(a => a.name === x.name);
+
+  if (existing) {
+    existing.quantity += x.quantity;
+  } else {
+    db.assets.unshift(x);
+  }
+
+  event.target.reset();
   save();
+  tab("assets");
 };
+
+$("#assetForm").insertAdjacentHTML(
+  "afterend",
+  '<p id="quoteStatus" class="note">Котировки ещё не загружены.</p><button id="refreshQuotesBtn" class="secondary" type="button">Обновить котировки</button>'
+);
+
+$("#refreshQuotesBtn").addEventListener("click", loadQuotes);
+
+/* РЕНДЕР */
+
+function render() {
+  fillSelects();
+  fillRestaurants();
+
+  const month = today().slice(0, 7);
+  const currentMoney = monthItems(db.money, month).filter(
+    x => (x.currency || db.currency).toUpperCase() === db.currency.toUpperCase()
+  );
+
+  const income = currentMoney
+    .filter(x => x.type === "income")
+    .reduce((sum, x) => sum + Number(x.amount || 0), 0);
+
+  const expense = currentMoney
+    .filter(x => x.type === "expense")
+    .reduce((sum, x) => sum + Number(x.amount || 0), 0);
+
+  const currentShifts = monthItems(db.shifts, month);
+  const totalHours = currentShifts.reduce((sum, x) => sum + hours(x), 0);
+  const tips = currentShifts.reduce((sum, x) =>
+    sum + Number(x.cashTips || 0) +
+    Number(x.cardTips || 0) -
+    Number(x.bar || 0), 0);
+
+  $("#sumIncome").textContent = fmt(income);
+  $("#sumExpense").textContent = fmt(expense);
+  $("#sumHours").textContent = totalHours.toFixed(1) + " ч";
+  $("#sumTips").textContent = fmt(tips);
+  $("#homeCurrency").textContent = "Основная валюта: " + db.currency;
+
+  const cashTotal = db.accounts.reduce(
+    (sum, a) => sum + accountBalance(a.id), 0
+  );
+
+  const assetsTotal = db.assets.reduce(
+    (sum, a) => sum + Number(assetValue(a) || 0), 0
+  );
+
+  $("#totalBalance").textContent = fmt(cashTotal + assetsTotal);
+
+  const accountRows = db.accounts.map(a =>
+    card(a.name, "Баланс счёта", fmt(accountBalance(a.id)))
+  ).join("");
+
+  if ($("#accountList")) {
+    $("#accountList").innerHTML = accountRows || "Счетов пока нет.";
+  }
+
+  if ($("#financeAccountsList")) {
+    $("#financeAccountsList").innerHTML = db.accounts.map(a =>
+      card(
+        a.name,
+        "Баланс счёта",
+        fmt(accountBalance(a.id)),
+        `<button type="button" onclick="removeAccount('${a.id}')">Удалить</button>`
+      )
+    ).join("");
+  }
+
+  const shiftRows = filteredShifts();
+
+  $("#monthShifts").textContent = shiftRows.length;
+
+  $("#monthHours").textContent = shiftRows
+    .reduce((sum, x) => sum + hours(x), 0).toFixed(1);
+
+  $("#monthTurnover").textContent = fmt(
+    shiftRows.reduce((sum, x) => sum + Number(x.turnover || 0), 0)
+  );
+
+  const turnover = shiftRows.reduce(
+    (sum, x) => sum + Number(x.turnover || 0), 0
+  );
+
+  const allTips = shiftRows.reduce(
+    (sum, x) => sum + Number(x.cashTips || 0) + Number(x.cardTips || 0), 0
+  );
+
+  const afterBar = shiftRows.reduce(
+    (sum, x) => sum + Number(x.cashTips || 0) +
+      Number(x.cardTips || 0) - Number(x.bar || 0), 0
+  );
+
+  $("#monthTipRate").textContent = turnover
+    ? (allTips / turnover * 100).toFixed(2) + "%"
+    : "—";
+
+  $("#monthNetRate").textContent = turnover
+    ? (afterBar / turnover * 100).toFixed(2) + "%"
+    : "—";
+
+  $("#monthBar").textContent = fmt(
+    shiftRows.reduce((sum, x) => sum + Number(x.bar || 0), 0)
+  );
+
+  $("#shiftList").innerHTML = db.shifts.length
+    ? db.shifts.map(x => card(
+        `${x.date} · ${x.workplace || "Смена"}`,
+        `${x.start || ""}–${x.end || ""} · ${hours(x).toFixed(2)} ч`,
+        `Чаевые ${fmt(Number(x.cashTips || 0) + Number(x.cardTips || 0))}`,
+        `<button type="button" onclick="remove('shifts','${x.id}')">Удалить</button>`
+      )).join("")
+    : '<div class="empty">Смен пока нет.</div>';
+
+  $("#moneyList").innerHTML = db.money.length
+    ? db.money.map(x => card(
+        `${x.type === "income" ? "Доход" : "Расход"} · ${x.category || "Без категории"}`,
+        `${x.date} · ${account(x.accountId)?.name || "Счёт не указан"}`,
+        fmt(x.amount, x.currency),
+        `<button type="button" onclick="openMoneyEditor('${x.id}')">Изменить</button>
+         <button type="button" onclick="remove('money','${x.id}')">Удалить</button>`
+      )).join("")
+    : '<div class="empty">Операций пока нет.</div>';
+
+  const recent = [...db.money].sort((a, b) =>
+    (b.date || "").localeCompare(a.date || "")
+  ).slice(0, 6);
+
+  $("#recent").innerHTML = recent.length
+    ? recent.map(x => card(
+        `${x.type === "income" ? "Доход" : "Расход"} · ${x.category || ""}`,
+        x.date,
+        fmt(x.amount, x.currency),
+        `<button type="button" onclick="openMoneyEditor('${x.id}')">Изменить</button>`
+      )).join("")
+    : '<div class="empty">Пока нет операций.</div>';
+
+  renderAssets();
+}
+
+function removeAccount(id) {
+  if (db.money.some(x => x.accountId === id) ||
+      db.transfers.some(x => x.from === id || x.to === id)) {
+    return alert("На этом счёте есть операции или переводы. Сначала перенеси их.");
+  }
+
+  if (db.accounts.length <= 1) {
+    return alert("Нельзя удалить последний счёт.");
+  }
+
+  if (!confirm("Удалить этот счёт?")) return;
+
+  db.accounts = db.accounts.filter(a => a.id !== id);
+  save();
+}
+
+window.removeAccount = removeAccount;
+
+/* РЕЗЕРВНОЕ КОПИРОВАНИЕ */
+
+function downloadBackup(data = db, filename = "my-finance-backup.json") {
+  const blob = new Blob([JSON.stringify({
+    app: "MY FINANCE",
+    version: 3,
+    createdAt: new Date().toISOString(),
+    data
+  }, null, 2)], { type: "application/json" });
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 $("#backupBtn").onclick = () => downloadBackup();
 $("#exportBtn").onclick = () => downloadBackup();
 $("#restoreBtn").onclick = () => $("#restoreFile").click();
 
-$("#restoreFile").onchange = async e => {
-  const file = e.target.files?.[0];
+$("#restoreFile").onchange = async event => {
+  const file = event.target.files?.[0];
   if (!file) return;
+
   try {
     const parsed = JSON.parse(await file.text());
     const data = parsed.data || parsed;
+
     if (!data || !Array.isArray(data.shifts) ||
         !Array.isArray(data.money) || !Array.isArray(data.assets) ||
         typeof data.currency !== "string") {
       throw new Error("Invalid backup");
     }
-    if (!confirm("Восстановить копию? Текущие данные будут заменены.")) return;
+
+    if (!confirm("Восстановить копию? Текущие данные будут заменены.")) {
+      return;
+    }
+
     downloadBackup(db, "my-finance-before-restore.json");
-    db = { ...defaults, ...data };
-    db.accounts ||= defaults.accounts;
-    db.transfers ||= [];
-    db.categories ||= defaults.categories;
-    db.allocations ||= defaults.allocations;
-    db.money = db.money.map(x => ({ ...x, accountId: x.accountId || "mbank" }));
-    $("#settingsForm").currency.value = db.currency;
-    $("#moneyForm").currency.value = db.currency;
+
+    db = {
+      ...defaults,
+      ...data,
+      accounts: data.accounts || defaults.accounts,
+      transfers: data.transfers || [],
+      restaurants: data.restaurants || [],
+      categories: data.categories || defaults.categories,
+      allocations: data.allocations || defaults.allocations
+    };
+
+    db.money = db.money.map(x => ({
+      ...x,
+      accountId: x.accountId || "mbank"
+    }));
+
+    $("#settingsForm").elements.currency.value = db.currency;
     save();
     alert("Резервная копия восстановлена.");
   } catch {
     alert("Файл повреждён или имеет неправильный формат.");
   } finally {
-    e.target.value = "";
+    event.target.value = "";
   }
+};
+
+/* НАСТРОЙКИ */
+
+$("#settingsForm").elements.currency.value = db.currency;
+
+$("#settingsForm").onsubmit = event => {
+  event.preventDefault();
+  db.currency = new FormData(event.target)
+    .get("currency").trim().toUpperCase();
+
+  $("#moneyForm").elements.currency.value = db.currency;
+  save();
+  alert("Настройки сохранены.");
 };
 
 $("#clearBtn").onclick = () => {
-  if (confirm("Удалить все данные с этого устройства? Сначала сделай экспорт.")) {
-    db = { ...defaults, accounts: defaults.accounts.map(a => ({ ...a })) };
-    save();
+  if (!confirm("Удалить все данные с этого устройства? Сначала сделай экспорт.")) {
+    return;
   }
+
+  db = structuredClone(defaults);
+  save();
 };
 
-if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () =>
-    navigator.serviceWorker.register("./sw.js").catch(() => {})
-  );
-}
+/* СТАРТ */
+
+addAccountInterface();
+
+$("#shiftMonthFilter").value = today().slice(0, 7);
 
 render();
+
+loadQuotes();
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}

@@ -83,7 +83,91 @@
     <h2>Последние операции</h2>
     <div id="recent" class="list empty">Пока нет операций.</div>
   </section>
+<!-- КАЛЕНДАРЬ -->
+<section id="calendar" class="view">
 
+  <div class="section-heading">
+    <div>
+      <small>ПЛАНЫ И ПЛАТЕЖИ</small>
+      <h2>Календарь</h2>
+    </div>
+    <button id="calendarToday" class="secondary" type="button">
+      Сегодня
+    </button>
+  </div>
+
+  <div class="calendar-toolbar">
+    <button id="calendarPrev" type="button">‹</button>
+    <strong id="calendarPeriod"></strong>
+    <button id="calendarNext" type="button">›</button>
+  </div>
+
+  <div class="calendar-modes">
+    <button type="button" data-calendar-mode="month">Месяц</button>
+    <button type="button" data-calendar-mode="week">Неделя</button>
+    <button type="button" data-calendar-mode="day">День</button>
+  </div>
+
+  <div id="calendarGrid" class="calendar-grid month"></div>
+
+  <div class="calendar-legend">
+    <span>🔵 Смены</span>
+    <span>🟢 События</span>
+    <span>🟠 Платежи</span>
+  </div>
+
+  <div id="calendarDayDetails" class="calendar-details"></div>
+
+  <h2>Добавить событие или платёж</h2>
+
+  <form id="calendarEventForm" class="panel">
+
+    <label>
+      Название
+      <input name="title" required maxlength="80"
+        placeholder="Например, аренда">
+    </label>
+
+    <label>
+      Дата
+      <input name="date" type="date" required>
+    </label>
+
+    <label>
+      Тип
+      <select name="kind">
+        <option value="event">Событие</option>
+        <option value="payment">Платёж</option>
+      </select>
+    </label>
+
+    <label>
+      Сумма
+      <input name="amount" type="number" min="0"
+        step="0.01" placeholder="0">
+    </label>
+
+    <label>
+      Повторение
+      <select name="repeat">
+        <option value="none">Не повторять</option>
+        <option value="weekly">Каждую неделю</option>
+        <option value="monthly">Каждый месяц</option>
+        <option value="yearly">Каждый год</option>
+      </select>
+    </label>
+
+    <button class="primary" type="submit">
+      Сохранить в календарь
+    </button>
+
+    <p class="note">
+      Запланированные платежи не меняют баланс.
+      Фактические расходы добавляются отдельно.
+    </p>
+
+  </form>
+</section>
   <!-- СМЕНЫ -->
   <section id="shifts" class="view">
     <div class="section-heading">

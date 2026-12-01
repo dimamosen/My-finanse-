@@ -1,5 +1,7 @@
 
-const CACHE = "my-finance-v2";
+"use strict";
+
+const CACHE = "my-finance-v3";
 
 const FILES = [
   "./",
@@ -12,42 +14,55 @@ const FILES = [
 ];
 
 self.addEventListener("install", event => {
-  event.waitUntil(
-    caches.open(CACHE).then(cache => cache.addAll(FILES))
-  );
-  self.skipWaiting();
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+
+    await Promise.all(FILES.map(async path => {
+      const response = await fetch(path, { cache: "reload" });
+      if (!response.ok) throw new Error("Failed: " + path);
+      await cache.put(path, response);
+    }));
+
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener("activate", event => {
-  event.waitUntil(
-    caches.keys()
-      .then(keys => Promise.all(
-        keys.filter(key => key !== CACHE)
-          .map(key => caches.delete(key))
-      ))
-      .then(() => self.clients.claim())
-  );
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+
+    await Promise.all(
+      keys.filter(key =>
+        key.startsWith("my-finance-") && key !== CACHE
+      ).map(key => caches.delete(key))
+    );
+
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener("fetch", event => {
-  if (event.request.method !== "GET") return;
+  const request = event.request;
 
-  event.respondWith(
-    caches.match(event.request).then(cached => {
+  if (request.method !== "GET") return;
+  if (new URL(request.url).origin !== self.location.origin) return;
+  if (request.headers.has("range")) return;
+
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+
+    try {
+      const response = await fetch(request, { cache: "no-store" });
+
+      if (response && response.ok) {
+        await cache.put(request, response.clone());
+      }
+
+      return response;
+    } catch (error) {
+      const cached = await cache.match(request);
       if (cached) return cached;
-
-      return fetch(event.request).then(response => {
-        if (
-          response &&
-          response.status === 200 &&
-          new URL(event.request.url).origin === self.location.origin
-        ) {
-          const copy = response.clone();
-          caches.open(CACHE).then(cache => cache.put(event.request, copy));
-        }
-
-        return response;
-      });
-    })
-  );
+      throw error;
+    }
+  })());
 });

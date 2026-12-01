@@ -731,6 +731,367 @@ $("#assetForm").insertAdjacentHTML(
 
 $("#refreshQuotesBtn").addEventListener("click", loadQuotes);
 
+/* ===== ЛОГИКА КАЛЕНДАРЯ ===== */
+
+let calendarMode = "month";
+let calendarCursor = new Date();
+let selectedCalendarDate = today();
+
+function calendarKey(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function calendarDate(value) {
+  const [y, m, d] = value.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function calendarShift(date, amount) {
+  const result = new Date(date);
+  result.setDate(result.getDate() + amount);
+  return result;
+}
+
+function calendarWeekStart(date) {
+  const result = new Date(date);
+  result.setDate(result.getDate() - ((result.getDay() + 6) % 7));
+  return result;
+}
+
+function calendarOccurs(event, date) {
+  const start = calendarDate(event.date);
+  const days = Math.round((date - start) / 86400000);
+
+  if (days < 0) return false;
+
+  if (!event.repeat || event.repeat === "none") {
+    return days === 0;
+  }
+
+  if (event.repeat === "weekly") return days % 7 === 0;
+
+  if (event.repeat === "monthly") {
+    return date.getDate() === start.getDate();
+  }
+
+  if (event.repeat === "yearly") {
+    return date.getDate() === start.getDate() &&
+      date.getMonth() === start.getMonth();
+  }
+
+  return false;
+}
+
+function calendarItems(date) {
+  const key = calendarKey(date);
+
+  const items = db.calendarEvents
+    .filter(event => calendarOccurs(event, date))
+    .map(event => ({
+      ...event,
+      paid: (event.paidDates || []).includes(key)
+    }));
+
+  db.shifts
+    .filter(shift => shift.date === key)
+    .forEach(shift => {
+      items.push({
+        id: shift.id,
+        title: "Смена · " + (shift.workplace || "Ресторан"),
+        kind: "shift",
+        shift
+      });
+    });
+
+  return items;
+}
+
+function renderCalendar() {
+  const grid = $("#calendarGrid");
+  if (!grid) return;
+
+  const names = [
+    "Январь", "Февраль", "Март", "Апрель",
+    "Май", "Июнь", "Июль", "Август",
+    "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"
+  ];
+
+  let dates = [];
+
+  if (calendarMode === "month") {
+    const first = new Date(
+      calendarCursor.getFullYear(),
+      calendarCursor.getMonth(),
+      1
+    );
+
+    const start = calendarWeekStart(first);
+
+    dates = Array.from(
+      { length: 42 },
+      (_, i) => calendarShift(start, i)
+    );
+
+    $("#calendarPeriod").textContent =
+      names[calendarCursor.getMonth()] +
+      " " + calendarCursor.getFullYear();
+
+  } else if (calendarMode === "week") {
+    const start = calendarWeekStart(calendarCursor);
+
+    dates = Array.from(
+      { length: 7 },
+      (_, i) => calendarShift(start, i)
+    );
+
+    $("#calendarPeriod").textContent =
+      calendarKey(dates[0]) + " — " + calendarKey(dates[6]);
+
+  } else {
+    dates = [calendarDate(selectedCalendarDate)];
+
+    $("#calendarPeriod").textContent =
+      dates[0].toLocaleDateString("ru-RU", {
+        day: "numeric",
+        month: "long",
+        year: "numeric"
+      });
+  }
+
+  grid.className = "calendar-grid " + calendarMode;
+
+  grid.innerHTML = calendarMode === "day"
+    ? ""
+    : ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+        .map(day => `<div class="calendar-weekday">${day}</div>`)
+        .join("");
+
+  dates.forEach(date => {
+    const key = calendarKey(date);
+    const items = calendarItems(date);
+
+    const cell = document.createElement("button");
+    cell.type = "button";
+    cell.dataset.date = key;
+
+    cell.className = "calendar-cell" +
+      (calendarMode === "month" &&
+       date.getMonth() !== calendarCursor.getMonth()
+        ? " outside" : "") +
+      (key === today() ? " today" : "") +
+      (key === selectedCalendarDate ? " selected" : "");
+
+    cell.innerHTML =
+      `<span class="calendar-date">${date.getDate()}</span>` +
+      items.slice(0, 3).map(item =>
+        `<span class="calendar-chip ${
+          item.kind === "shift" ? "shift-chip" :
+          item.kind === "payment"
+            ? (item.paid ? "paid-chip" : "payment-chip")
+            : "event-chip"
+        }">${escapeHTML(item.title)}</span>`
+      ).join("") +
+      (items.length > 3
+        ? `<span class="calendar-more">+${items.length - 3}</span>`
+        : "");
+
+    grid.appendChild(cell);
+  });
+
+  const details = $("#calendarDayDetails");
+  const items = calendarItems(calendarDate(selectedCalendarDate));
+
+  details.innerHTML =
+    `<h3>${calendarDate(selectedCalendarDate)
+      .toLocaleDateString("ru-RU", {
+        weekday: "long",
+        day: "numeric",
+        month: "long"
+      })}</h3>` +
+
+    (items.length
+      ? items.map(item => {
+          if (item.kind === "shift") {
+            return `
+              <div class="calendar-detail shift-detail">
+                <strong>${escapeHTML(item.title)}</strong>
+                <small>
+                  ${item.shift.start || ""}–${item.shift.end || ""}
+                </small>
+              </div>`;
+          }
+
+          const overdue =
+            item.kind === "payment" &&
+            !item.paid &&
+            selectedCalendarDate < today();
+
+          return `
+            <div class="calendar-detail ${
+              item.kind === "payment"
+                ? "payment-detail"
+                : "event-detail"
+            } ${overdue ? "overdue" : ""}">
+
+              <div>
+                <strong>${escapeHTML(item.title)}</strong>
+                <small>
+                  ${item.kind === "payment"
+                    ? item.paid ? "Оплачено"
+                    : overdue ? "Просрочено" : "Ожидает оплаты"
+                    : "Запланированное событие"}
+                  ${item.amount ? " · " + fmt(item.amount) : ""}
+                </small>
+              </div>
+
+              ${item.kind === "payment" ? `
+                <button type="button"
+                  data-toggle-paid="${escapeHTML(item.id)}">
+                  ${item.paid ? "Вернуть" : "Оплачено"}
+                </button>
+              ` : ""}
+
+            </div>`;
+        }).join("")
+      : '<p class="empty">На эту дату ничего не запланировано.</p>');
+}
+
+/* Выбор даты */
+
+$("#calendarGrid")?.addEventListener("click", event => {
+  const cell = event.target.closest("[data-date]");
+  if (!cell) return;
+
+  selectedCalendarDate = cell.dataset.date;
+  calendarCursor = calendarDate(selectedCalendarDate);
+
+  if (calendarMode === "month") {
+    calendarMode = "day";
+  }
+
+  renderCalendar();
+});
+
+/* Смена режима */
+
+document.querySelectorAll("[data-calendar-mode]")
+  .forEach(button => {
+    button.addEventListener("click", () => {
+      calendarMode = button.dataset.calendarMode;
+
+      document.querySelectorAll("[data-calendar-mode]")
+        .forEach(item => {
+          item.classList.toggle(
+            "active",
+            item.dataset.calendarMode === calendarMode
+          );
+        });
+
+      renderCalendar();
+    });
+  });
+
+/* Предыдущий период */
+
+$("#calendarPrev")?.addEventListener("click", () => {
+  calendarCursor = calendarMode === "month"
+    ? new Date(
+        calendarCursor.getFullYear(),
+        calendarCursor.getMonth() - 1,
+        1
+      )
+    : calendarShift(
+        calendarCursor,
+        calendarMode === "week" ? -7 : -1
+      );
+
+  selectedCalendarDate = calendarKey(calendarCursor);
+  renderCalendar();
+});
+
+/* Следующий период */
+
+$("#calendarNext")?.addEventListener("click", () => {
+  calendarCursor = calendarMode === "month"
+    ? new Date(
+        calendarCursor.getFullYear(),
+        calendarCursor.getMonth() + 1,
+        1
+      )
+    : calendarShift(
+        calendarCursor,
+        calendarMode === "week" ? 7 : 1
+      );
+
+  selectedCalendarDate = calendarKey(calendarCursor);
+  renderCalendar();
+});
+
+/* Сегодня */
+
+$("#calendarToday")?.addEventListener("click", () => {
+  calendarCursor = new Date();
+  selectedCalendarDate = today();
+  renderCalendar();
+});
+
+/* Создание события */
+
+$("#calendarEventForm")?.addEventListener("submit", event => {
+  event.preventDefault();
+
+  const data = Object.fromEntries(
+    new FormData(event.target)
+  );
+
+  db.calendarEvents.unshift({
+    id: uid(),
+    title: String(data.title || "").trim(),
+    date: data.date,
+    kind: data.kind,
+    amount: Number(data.amount || 0),
+    repeat: data.repeat || "none",
+    paidDates: []
+  });
+
+  selectedCalendarDate = data.date;
+  calendarCursor = calendarDate(data.date);
+
+  event.target.reset();
+  event.target.elements.date.value = selectedCalendarDate;
+
+  save();
+  tab("calendar");
+});
+
+/* Отметка платежа */
+
+$("#calendarDayDetails")?.addEventListener("click", event => {
+  const button = event.target.closest("[data-toggle-paid]");
+  if (!button) return;
+
+  const item = db.calendarEvents.find(
+    x => x.id === button.dataset.togglePaid
+  );
+
+  if (!item) return;
+
+  item.paidDates ||= [];
+
+  if (item.paidDates.includes(selectedCalendarDate)) {
+    item.paidDates = item.paidDates.filter(
+      date => date !== selectedCalendarDate
+    );
+  } else {
+    item.paidDates.push(selectedCalendarDate);
+  }
+
+  save();
+});
+
 /* РЕНДЕР */
 
 function render() {
@@ -861,6 +1222,7 @@ function render() {
     : '<div class="empty">Пока нет операций.</div>';
 
   renderAssets();
+  renderCalendar();
 }
 
 function removeAccount(id) {

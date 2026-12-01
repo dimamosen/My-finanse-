@@ -8,7 +8,8 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 const defaults = {
   currency: "PLN",
-  shifts: [],
+    shifts: [],
+  calendarEvents: [],
   money: [],
   assets: [],
   restaurants: [],
@@ -38,7 +39,9 @@ function loadDB() {
         }))
       : defaults.accounts.map(a => ({ ...a }));
 
-    data.shifts = Array.isArray(data.shifts) ? data.shifts : [];
+    data.calendarEvents = Array.isArray(data.calendarEvents)
+  ? data.calendarEvents
+  : [];
     data.money = Array.isArray(data.money) ? data.money : [];
     data.assets = Array.isArray(data.assets) ? data.assets : [];
     data.transfers = Array.isArray(data.transfers) ? data.transfers : [];

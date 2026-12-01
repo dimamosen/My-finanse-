@@ -282,7 +282,7 @@ function fillSelects() {
     `<option value="${escapeHTML(a.id)}">${escapeHTML(a.name)}</option>`
   ).join("");
 
-  ["accountSelect", "transferFrom", "transferTo", "salaryAccount", "tipsAccount"]
+ ["accountSelect", "transferFrom", "transferTo", "salaryAccount", "tipsAccount", "calendarAccountSelect"]
     .forEach(id => {
       const el = $("#" + id);
       if (!el) return;

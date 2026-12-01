@@ -736,6 +736,7 @@ $("#refreshQuotesBtn").addEventListener("click", loadQuotes);
 let calendarMode = "month";
 let calendarCursor = new Date();
 let selectedCalendarDate = today();
+let editingCalendarId = null;
 
 function calendarKey(date) {
   const y = date.getFullYear();
@@ -948,11 +949,23 @@ function renderCalendar() {
               </div>
 
               ${item.kind === "payment" ? `
-                <button type="button"
-                  data-toggle-paid="${escapeHTML(item.id)}">
-                  ${item.paid ? "Вернуть" : "Оплачено"}
-                </button>
-              ` : ""}
+  <button type="button"
+    data-toggle-paid="${escapeHTML(item.id)}">
+    ${item.paid ? "Вернуть" : "Оплачено"}
+  </button>
+` : ""}
+
+<div class="calendar-actions">
+  <button type="button"
+    data-edit-calendar="${escapeHTML(item.id)}">
+    Изменить
+  </button>
+
+  <button type="button"
+    data-delete-calendar="${escapeHTML(item.id)}">
+    Удалить
+  </button>
+</div>
 
             </div>`;
         }).join("")
@@ -1040,23 +1053,40 @@ $("#calendarToday")?.addEventListener("click", () => {
 
 /* Создание события */
 
+
 $("#calendarEventForm")?.addEventListener("submit", event => {
   event.preventDefault();
 
-  const data = Object.fromEntries(
-    new FormData(event.target)
-  );
+  const data = Object.fromEntries(new FormData(event.target));
+  const title = String(data.title || "").trim();
 
-  db.calendarEvents.unshift({
-    id: uid(),
-    title: String(data.title || "").trim(),
-    date: data.date,
-    kind: data.kind,
-    amount: Number(data.amount || 0),
-    accountId: data.accountId || db.accounts[0]?.id || "mbank",
-    repeat: data.repeat || "none",
-    paidDates: []
-  });
+  if (editingCalendarId) {
+    const item = db.calendarEvents.find(
+      event => event.id === editingCalendarId
+    );
+
+    if (item) {
+      item.title = title;
+      item.date = data.date;
+      item.kind = data.kind;
+      item.amount = Number(data.amount || 0);
+      item.accountId = data.accountId || db.accounts[0]?.id || "mbank";
+      item.repeat = data.repeat || "none";
+    }
+
+    editingCalendarId = null;
+  } else {
+    db.calendarEvents.unshift({
+      id: uid(),
+      title,
+      date: data.date,
+      kind: data.kind,
+      amount: Number(data.amount || 0),
+      accountId: data.accountId || db.accounts[0]?.id || "mbank",
+      repeat: data.repeat || "none",
+      paidDates: []
+    });
+  }
 
   selectedCalendarDate = data.date;
   calendarCursor = calendarDate(data.date);
@@ -1067,6 +1097,7 @@ $("#calendarEventForm")?.addEventListener("submit", event => {
   save();
   tab("calendar");
 });
+
 
 /* Отметка платежа */
 
@@ -1134,6 +1165,60 @@ $("#calendarDayDetails")?.addEventListener("click", event => {
   }
 
   save();
+});
+
+/* Редактирование и удаление событий календаря */
+
+$("#calendarDayDetails")?.addEventListener("click", event => {
+  const editButton = event.target.closest("[data-edit-calendar]");
+  const deleteButton = event.target.closest("[data-delete-calendar]");
+
+  if (editButton) {
+    const item = db.calendarEvents.find(
+      x => x.id === editButton.dataset.editCalendar
+    );
+
+    if (!item) return;
+
+    const form = $("#calendarEventForm");
+    if (!form) return;
+
+    editingCalendarId = item.id;
+    form.elements.title.value = item.title || "";
+    form.elements.date.value = item.date || "";
+    form.elements.kind.value = item.kind || "event";
+    form.elements.amount.value = item.amount || "";
+    form.elements.accountId.value = item.accountId || "";
+    form.elements.repeat.value = item.repeat || "none";
+
+    form.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+
+  if (deleteButton) {
+    const item = db.calendarEvents.find(
+      x => x.id === deleteButton.dataset.deleteCalendar
+    );
+
+    if (!item) return;
+
+    if (!confirm("Удалить это событие? Уже созданные расходы останутся в истории.")) {
+      return;
+    }
+
+    db.money.forEach(operation => {
+      if (operation.calendarEventId === item.id) {
+        delete operation.calendarEventId;
+        delete operation.calendarDate;
+      }
+    });
+
+    db.calendarEvents = db.calendarEvents.filter(
+      x => x.id !== item.id
+    );
+
+    save();
+  }
 });
 
 

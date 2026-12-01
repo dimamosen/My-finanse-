@@ -1070,6 +1070,7 @@ $("#calendarEventForm")?.addEventListener("submit", event => {
 
 /* Отметка платежа */
 
+
 $("#calendarDayDetails")?.addEventListener("click", event => {
   const button = event.target.closest("[data-toggle-paid]");
   if (!button) return;
@@ -1078,20 +1079,63 @@ $("#calendarDayDetails")?.addEventListener("click", event => {
     x => x.id === button.dataset.togglePaid
   );
 
-  if (!item) return;
+  if (!item || item.kind !== "payment") return;
 
   item.paidDates ||= [];
 
-  if (item.paidDates.includes(selectedCalendarDate)) {
+  const alreadyPaid = item.paidDates.includes(selectedCalendarDate);
+
+  const linkedExpense = db.money.find(
+    x =>
+      x.calendarEventId === item.id &&
+      x.calendarDate === selectedCalendarDate
+  );
+
+  if (alreadyPaid) {
     item.paidDates = item.paidDates.filter(
       date => date !== selectedCalendarDate
     );
+
+    if (linkedExpense) {
+      db.money = db.money.filter(
+        x => x.id !== linkedExpense.id
+      );
+    }
   } else {
+    const amount = Number(item.amount || 0);
+    const accountId = item.accountId || db.accounts[0]?.id;
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return alert("Укажи сумму платежа больше нуля.");
+    }
+
+    if (!account(accountId)) {
+      return alert("Выбери существующий счёт для оплаты.");
+    }
+
+    if (!linkedExpense) {
+      db.money.unshift({
+        id: uid(),
+        type: "expense",
+        amount,
+        currency: db.currency,
+        category: db.categories.expense.includes("Жильё")
+          ? "Жильё"
+          : "Другое",
+        date: selectedCalendarDate,
+        accountId,
+        memo: "Оплата: " + item.title,
+        calendarEventId: item.id,
+        calendarDate: selectedCalendarDate
+      });
+    }
+
     item.paidDates.push(selectedCalendarDate);
   }
 
   save();
 });
+
 
 /* РЕНДЕР */
 

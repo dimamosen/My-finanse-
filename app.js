@@ -1053,6 +1053,7 @@ $("#calendarEventForm")?.addEventListener("submit", event => {
     date: data.date,
     kind: data.kind,
     amount: Number(data.amount || 0),
+    accountId: data.accountId || db.accounts[0]?.id || "mbank",
     repeat: data.repeat || "none",
     paidDates: []
   });

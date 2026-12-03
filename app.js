@@ -13,6 +13,7 @@ const defaults = {
   money: [],
   assets: [],
   restaurants: [],
+  restaurantRates: {},
   accounts: [
     { id: "mbank", name: "mBank", balance: 0 },
     { id: "wallet", name: "Портфель", balance: 0 },
@@ -46,7 +47,9 @@ function loadDB() {
     data.assets = Array.isArray(data.assets) ? data.assets : [];
     data.transfers = Array.isArray(data.transfers) ? data.transfers : [];
     data.restaurants = Array.isArray(data.restaurants) ? data.restaurants : [];
-
+data.restaurantRates = data.restaurantRates && typeof data.restaurantRates === "object"
+  ? data.restaurantRates
+  : {};
     data.categories ||= structuredClone(defaults.categories);
     data.categories.income ||= [...defaults.categories.income];
     data.categories.expense ||= [...defaults.categories.expense];
@@ -344,20 +347,47 @@ function fillRestaurants() {
   }
 
   const list = $("#restaurantList");
-  if (list) {
+    if (list) {
     list.innerHTML = db.restaurants.length
-      ? db.restaurants.map((name, index) =>
-          card(
+      ? db.restaurants.map((name, index) => {
+          const rate = Number(db.restaurantRates[name] || 0);
+
+          return card(
             name,
-            "Ресторан",
-            "",
-            `<button type="button" data-delete-restaurant="${index}">Удалить</button>`
-          )
-        ).join("")
+            "Почасовая ставка",
+            rate > 0 ? fmt(rate) : "Ставка не задана",
+            `<label>
+              Ставка за час
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                data-restaurant-rate="${escapeHTML(name)}"
+                value="${rate > 0 ? rate : ""}"
+                placeholder="Например, 30">
+            </label>
+            <button type="button" data-delete-restaurant="${index}">
+              Удалить
+            </button>`
+          );
+        }).join("")
       : '<div class="empty">Добавь свой первый ресторан.</div>';
   }
 }
+$("#restaurantList")?.addEventListener("change", event => {
+  const input = event.target.closest("[data-restaurant-rate]");
+  if (!input) return;
 
+  const name = input.dataset.restaurantRate;
+  const rate = Number(input.value);
+
+  if (!Number.isFinite(rate) || rate <= 0) {
+    return alert("Укажи почасовую ставку больше нуля.");
+  }
+
+  db.restaurantRates[name] = Math.round(rate * 100) / 100;
+  save();
+});
 $("#addRestaurantBtn")?.addEventListener("click", () => {
   const input = $("#newRestaurantName");
   const name = input.value.trim();
@@ -430,23 +460,17 @@ $("#shiftForm").onsubmit = event => {
 
   x.hours = hours(x);
 
-  const salaryAccount = account(db.allocations.salary);
+    const rate = Number(db.restaurantRates[x.workplace] || 0);
+
+  if (rate <= 0) {
+    return alert("Сначала укажи почасовую ставку для выбранного ресторана.");
+  }
+
+  x.hourlyRate = rate;
+  x.salary = Math.round(x.hours * rate * 100) / 100;
+
   const tipsAccount = account(db.allocations.tips);
   const tips = x.cashTips + x.cardTips;
-
-  if (x.salary > 0 && salaryAccount) {
-    db.money.unshift({
-      id: uid(),
-      type: "income",
-      amount: x.salary,
-      currency: db.currency,
-      category: "Зарплата",
-      date: x.date,
-      accountId: salaryAccount.id,
-      memo: "Зарплата за смену",
-      shiftId: x.id
-    });
-  }
 
   if (tips > 0 && tipsAccount) {
     db.money.unshift({

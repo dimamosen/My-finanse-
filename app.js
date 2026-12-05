@@ -246,9 +246,7 @@ function addAccountInterface() {
       return alert("Проверь счета и сумму перевода.");
     }
 
-    if (accountBalance(from) < amount) {
-      return alert("Недостаточно денег на счёте.");
-    }
+    
 
     db.transfers.unshift({
       id: uid(),

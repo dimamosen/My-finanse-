@@ -435,6 +435,34 @@ $("#shiftRestaurantFilter")?.addEventListener("change", render);
 
 let editingShiftId = null;
 
+function editShift(id) {
+  const shift = db.shifts.find(s => s.id === id);
+  if (!shift) return;
+
+  editingShiftId = shift.id;
+
+  const form = $("#shiftForm");
+
+  form.elements.date.value = shift.date || "";
+  form.elements.workplace.value = shift.workplace || "";
+  form.elements.start.value = shift.start || "";
+  form.elements.end.value = shift.end || "";
+  form.elements.turnover.value = shift.turnover || 0;
+  form.elements.salary.value = shift.salary || 0;
+  form.elements.cashTips.value = shift.cashTips || 0;
+  form.elements.cardTips.value = shift.cardTips || 0;
+  form.elements.bar.value = shift.bar || 0;
+  form.elements.memo.value = shift.memo || "";
+
+  $("#shiftFormWrap").hidden = false;
+  tab("shifts");
+
+  form.scrollIntoView({
+    behavior: "smooth",
+    block: "start"
+  });
+}
+
 $("#addShiftBtn")?.addEventListener("click", () => {
   editingShiftId = null;
   const form = $("#shiftForm");

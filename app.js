@@ -1261,6 +1261,18 @@ $("#calendarDayDetails")?.addEventListener("click", event => {
 /* Редактирование и удаление событий календаря */
 
 $("#calendarDayDetails")?.addEventListener("click", event => {
+    const editShiftButton = event.target.closest("[data-edit-shift]");
+  const deleteShiftButton = event.target.closest("[data-delete-shift]");
+
+  if (editShiftButton) {
+    editShift(editShiftButton.dataset.editShift);
+    return;
+  }
+
+  if (deleteShiftButton) {
+    remove("shifts", deleteShiftButton.dataset.deleteShift);
+    return;
+  }
   const editButton = event.target.closest("[data-edit-calendar]");
   const deleteButton = event.target.closest("[data-delete-calendar]");
 

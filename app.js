@@ -995,6 +995,7 @@ function renderCalendar() {
 
     (items.length
       ? items.map(item => {
+          
           if (item.kind === "shift") {
             return `
               <div class="calendar-detail shift-detail">
@@ -1002,6 +1003,16 @@ function renderCalendar() {
                 <small>
                   ${item.shift.start || ""}–${item.shift.end || ""}
                 </small>
+                <div class="calendar-actions">
+                  <button type="button"
+                    data-edit-shift="${escapeHTML(item.id)}">
+                    Изменить
+                  </button>
+                  <button type="button"
+                    data-delete-shift="${escapeHTML(item.id)}">
+                    Удалить
+                  </button>
+                </div>
               </div>`;
           }
 

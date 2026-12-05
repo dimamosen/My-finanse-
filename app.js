@@ -430,15 +430,22 @@ function filteredShifts() {
 $("#shiftMonthFilter")?.addEventListener("change", render);
 $("#shiftRestaurantFilter")?.addEventListener("change", render);
 
-/* ДОБАВЛЕНИЕ СМЕН */
+
+/* ДОБАВЛЕНИЕ И РЕДАКТИРОВАНИЕ СМЕН */
+
+let editingShiftId = null;
 
 $("#addShiftBtn")?.addEventListener("click", () => {
-  const wrap = $("#shiftFormWrap");
-  wrap.hidden = false;
-  $("#shiftForm").scrollIntoView({ behavior: "smooth", block: "start" });
+  editingShiftId = null;
+  const form = $("#shiftForm");
+  form.reset();
+  form.elements.date.value = today();
+  $("#shiftFormWrap").hidden = false;
+  form.scrollIntoView({ behavior: "smooth", block: "start" });
 });
 
 $("#cancelShiftBtn")?.addEventListener("click", () => {
+  editingShiftId = null;
   $("#shiftFormWrap").hidden = true;
   $("#shiftForm").reset();
   $("#shiftForm").elements.date.value = today();
@@ -450,7 +457,7 @@ $("#shiftForm").onsubmit = event => {
   event.preventDefault();
 
   const x = Object.fromEntries(new FormData(event.target));
-  x.id = uid();
+  x.id = editingShiftId || uid();
 
   ["turnover", "salary", "cashTips", "cardTips", "bar"].forEach(key => {
     x[key] = Number(x[key] || 0);
@@ -458,7 +465,7 @@ $("#shiftForm").onsubmit = event => {
 
   x.hours = hours(x);
 
-    const rate = Number(db.restaurantRates[x.workplace] || 0);
+  const rate = Number(db.restaurantRates[x.workplace] || 0);
 
   if (rate <= 0) {
     return alert("Сначала укажи почасовую ставку для выбранного ресторана.");
@@ -467,12 +474,20 @@ $("#shiftForm").onsubmit = event => {
   x.hourlyRate = rate;
   x.salary = Math.round(x.hours * rate * 100) / 100;
 
+  const shiftIndex = db.shifts.findIndex(s => s.id === x.id);
+
+  if (shiftIndex >= 0) {
+    Object.assign(db.shifts[shiftIndex], x);
+  } else {
+    db.shifts.unshift(x);
+  }
+
   const tipsAccount = account(db.allocations.tips);
   const tips = x.cashTips + x.cardTips;
+  const linkedTips = db.money.filter(op => op.shiftId === x.id);
 
   if (tips > 0 && tipsAccount) {
-    db.money.unshift({
-      id: uid(),
+    const tipData = {
       type: "income",
       amount: tips,
       currency: db.currency,
@@ -481,10 +496,24 @@ $("#shiftForm").onsubmit = event => {
       accountId: tipsAccount.id,
       memo: "Чаевые за смену",
       shiftId: x.id
-    });
+    };
+
+    if (linkedTips.length) {
+      Object.assign(linkedTips[0], tipData);
+      db.money = db.money.filter(
+        op => op.shiftId !== x.id || op.id === linkedTips[0].id
+      );
+    } else {
+      db.money.unshift({
+        id: uid(),
+        ...tipData
+      });
+    }
+  } else if (tips <= 0) {
+    db.money = db.money.filter(op => op.shiftId !== x.id);
   }
 
-  db.shifts.unshift(x);
+  editingShiftId = null;
   event.target.reset();
   event.target.elements.date.value = today();
   $("#shiftFormWrap").hidden = true;
@@ -493,6 +522,7 @@ $("#shiftForm").onsubmit = event => {
   tab("shifts");
   alert("Смена сохранена.");
 };
+
 
 /* ОПЕРАЦИИ: ДОХОДЫ И РАСХОДЫ */
 

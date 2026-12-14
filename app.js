@@ -1386,15 +1386,16 @@ function render() {
   }
 
   if ($("#financeAccountsList")) {
-    $("#financeAccountsList").innerHTML = db.accounts.map(a =>
-      card(
-        a.name,
-        "Баланс счёта",
-        fmt(accountBalance(a.id)),
-        `<button type="button" onclick="removeAccount('${a.id}')">Удалить</button>`
-      )
-    ).join("");
-  }
+  $("#financeAccountsList").innerHTML = db.accounts.map(a =>
+    card(
+      a.name,
+      "Начальный баланс: " + fmt(a.balance),
+      "Текущий: " + fmt(accountBalance(a.id)),
+      `<button type="button" onclick="editOpeningBalance('${a.id}')">Изменить начальный баланс</button>
+       <button type="button" onclick="removeAccount('${a.id}')">Удалить</button>`
+    )
+  ).join("");
+}
 
   const shiftRows = filteredShifts();
 
@@ -1502,7 +1503,28 @@ function render() {
   renderAssets();
   renderCalendar();
 }
+function editOpeningBalance(id) {
+  const item = account(id);
+  if (!item) return;
 
+  const answer = prompt(
+    "Укажи новый начальный баланс счёта «" + item.name + "».",
+    String(item.balance ?? 0)
+  );
+
+  if (answer === null) return;
+
+  const value = Number(answer.trim().replace(",", "."));
+
+  if (!Number.isFinite(value)) {
+    return alert("Введи корректную сумму.");
+  }
+
+  item.balance = value;
+  save();
+}
+
+window.editOpeningBalance = editOpeningBalance;
 function removeAccount(id) {
   if (db.money.some(x => x.accountId === id) ||
       db.transfers.some(x => x.from === id || x.to === id)) {

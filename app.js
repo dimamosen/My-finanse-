@@ -221,13 +221,15 @@ function addAccountInterface() {
 
   const accountPanel = document.createElement("div");
   accountPanel.innerHTML = `
-    <h2>Управление счетами</h2>
-    <div id="financeAccountsList" class="list"></div>
-    <div class="panel">
-      <h3>Добавить счёт</h3>
-      <label>Название<input id="newAccountName" placeholder="Например, Revolut"></label>
-      <button type="button" class="secondary" id="addAccountButton">Добавить счёт</button>
-    </div>
+   <h2>Управление счетами и начальными балансами</h2>
+<p class="note">Начальный баланс — это сумма, которая уже была на счёте до начала учёта. Она не считается доходом.</p>
+<div id="financeAccountsList" class="list"></div>
+<div class="panel">
+  <h3>Добавить счёт</h3>
+  <label>Название<input id="newAccountName" placeholder="Например, Revolut"></label>
+  <label>Начальный баланс<input id="newAccountBalance" type="number" step="0.01" value="0" inputmode="decimal"></label>
+  <button type="button" class="secondary" id="addAccountButton">Добавить счёт</button>
+</div>
     <div class="panel">
       <h3>Распределение доходов со смены</h3>
       <label>Зарплата<select id="salaryAccount"></select></label>
@@ -262,13 +264,21 @@ function addAccountInterface() {
   };
 
   $("#addAccountButton").onclick = () => {
-    const name = $("#newAccountName").value.trim();
-    if (!name) return alert("Введи название счёта.");
+  const name = $("#newAccountName").value.trim();
+  const balance = Number($("#newAccountBalance").value || 0);
 
-    db.accounts.push({ id: uid(), name, balance: 0 });
-    $("#newAccountName").value = "";
-    save();
-  };
+  if (!name) return alert("Введи название счёта.");
+  if (!Number.isFinite(balance)) {
+    return alert("Проверь начальный баланс.");
+  }
+
+  db.accounts.push({ id: uid(), name, balance });
+
+  $("#newAccountName").value = "";
+  $("#newAccountBalance").value = "0";
+
+  save();
+};
 
   $("#allocationButton").onclick = () => {
     db.allocations.salary = $("#salaryAccount").value;

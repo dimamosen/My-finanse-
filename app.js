@@ -76,6 +76,7 @@ data.restaurantRates = data.restaurantRates && typeof data.restaurantRates === "
   }
 }
 
+const isFirstLaunch = localStorage.getItem(KEY) === null;
 let db = loadDB();
 let editingMoneyId = null;
 let quoteCache = {};
@@ -1633,7 +1634,79 @@ $("#clearBtn").onclick = () => {
   db = structuredClone(defaults);
   save();
 };
+ function showInitialBalances() {
+  if (!isFirstLaunch) return;
 
+  const overlay = document.createElement("div");
+  overlay.id = "initialBalanceOverlay";
+
+  overlay.style.cssText = `
+    position:fixed;
+    inset:0;
+    z-index:9999;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:20px;
+    background:rgba(0,0,0,.85);
+    overflow-y:auto;
+  `;
+
+  const fields = db.accounts.map(a => `
+    <label style="display:block;margin:16px 0">
+      <strong>${escapeHTML(a.name)}</strong>
+      <input
+        type="number"
+        step="0.01"
+        inputmode="decimal"
+        data-opening="${escapeHTML(a.id)}"
+        value="${Number(a.balance || 0)}"
+        style="display:block;width:100%;box-sizing:border-box;padding:14px;margin-top:8px;border-radius:10px"
+      >
+    </label>
+  `).join("");
+
+  overlay.innerHTML = `
+    <div style="background:#181818;color:white;padding:24px;border-radius:18px;width:100%;max-width:420px;max-height:90vh;overflow:auto">
+      <small>MY FINANCE</small>
+      <h2>Начальный капитал</h2>
+      <p>Укажи, сколько денег уже есть на каждом счёте.</p>
+      <p style="color:#aaa">
+        Эти суммы не будут считаться доходами.
+      </p>
+
+      <form id="openingBalanceForm">
+        ${fields}
+        <button type="submit"
+          style="width:100%;padding:15px;border:0;border-radius:10px;font-weight:bold">
+          Сохранить и начать
+        </button>
+      </form>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+
+  $("#openingBalanceForm").onsubmit = event => {
+    event.preventDefault();
+
+    const inputs = overlay.querySelectorAll("[data-opening]");
+
+    for (const input of inputs) {
+      const value = Number(input.value.replace(",", "."));
+
+      if (!Number.isFinite(value)) {
+        return alert("Проверь введённые суммы.");
+      }
+
+      const item = account(input.dataset.opening);
+      if (item) item.balance = value;
+    }
+
+    save();
+    overlay.remove();
+  };
+}
 /* СТАРТ */
 
 addAccountInterface();
@@ -1641,7 +1714,7 @@ addAccountInterface();
 $("#shiftMonthFilter").value = today().slice(0, 7);
 
 render();
-
+showInitialBalances();
 loadQuotes();
 
 if ("serviceWorker" in navigator) {

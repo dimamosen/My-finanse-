@@ -1497,7 +1497,7 @@ function render() {
     <button type="button"
       class="item account-card"
   data-account-id="${escapeHTML(a.id)}"
-onclick="openAccountDetail('${escapeHTML(a.id)}'); event.stopPropagation()">
+
       <span class="item-content">
         <strong>${escapeHTML(a.name)}</strong>
         <small>Баланс счёта</small>

@@ -143,9 +143,14 @@ function monthItems(items, month = today().slice(0, 7)) {
   return items.filter(x => (x.date || "").slice(0, 7) === month);
 }
 
-function card(title, sub, right, actions = "") {
+function card(title, sub, right, actions = "", clickAction = "") {
+  const clickable = Boolean(clickAction);
+
   return `
-    <div class="item">
+    <div class="item${clickable ? " item-clickable" : ""}"
+      ${clickable ? `role="button" tabindex="0"
+      onclick="${clickAction}"
+      onkeydown="if(event.key === 'Enter' || event.key === ' '){event.preventDefault(); ${clickAction}}"` : ""}>
       <div class="item-content">
         <strong>${escapeHTML(title)}</strong>
         <small>${escapeHTML(sub)}</small>
@@ -1750,24 +1755,8 @@ function render() {
         `${x.type === "income" ? "Доход" : "Расход"} · ${x.category || ""}`,
         x.date,
         fmt(x.amount, x.currency),
-        `<button type="button" class="icon-button"
-          title="Изменить" aria-label="Изменить"
-          onclick="openMoneyEditor('${x.id}')">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 20h9"/>
-            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/>
-          </svg>
-        </button>
-        <button type="button" class="icon-button danger"
-          title="Удалить" aria-label="Удалить"
-          onclick="remove('money','${x.id}')">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 6h18"/>
-            <path d="M8 6V4h8v2"/>
-            <path d="m19 6-1 14H6L5 6"/>
-            <path d="M10 11v5M14 11v5"/>
-          </svg>
-        </button>`
+              "",
+        `openMoneyEditor('${x.id}')`
       )).join("")
     : '<div class="empty">Пока нет операций.</div>';
 

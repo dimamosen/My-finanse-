@@ -84,6 +84,49 @@
     <h2>Последние операции</h2>
     <div id="recent" class="list empty">Пока нет операций.</div>
   </section>
+  <!-- ДЕТАЛИ СЧЁТА -->
+<section id="accountDetail" class="view">
+  <button id="backToHome" class="secondary" type="button">
+    ← На главную
+  </button>
+
+  <h2 id="accountDetailTitle">Счёт</h2>
+
+  <div class="hero">
+    <small>ТЕКУЩИЙ БАЛАНС</small>
+    <div class="big" id="accountDetailBalance">0,00 PLN</div>
+    <div class="muted" id="accountDetailOpening">
+      Начальный баланс: 0,00 PLN
+    </div>
+  </div>
+
+  <div class="stats">
+    <article>
+      <small>Доходы за месяц</small>
+      <b id="accountDetailIncome">0,00 PLN</b>
+    </article>
+    <article>
+      <small>Расходы за месяц</small>
+      <b id="accountDetailExpense">0,00 PLN</b>
+    </article>
+  </div>
+
+  <h2>Быстрые действия</h2>
+  <div class="account-actions">
+    <button id="accountActionIncome" class="primary" type="button">
+      + Доход
+    </button>
+    <button id="accountActionExpense" class="secondary" type="button">
+      − Расход
+    </button>
+    <button id="accountActionTransfer" class="secondary" type="button">
+      ⇄ Перевод
+    </button>
+  </div>
+
+  <h2>История операций и переводов</h2>
+  <div id="accountDetailHistory" class="list"></div>
+</section>
 <!-- КАЛЕНДАРЬ -->
 <section id="calendar" class="view">
 

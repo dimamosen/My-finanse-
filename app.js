@@ -1378,9 +1378,20 @@ function render() {
 
   $("#totalBalance").textContent = fmt(cashTotal + assetsTotal);
 
-  const accountRows = db.accounts.map(a =>
-    card(a.name, "Баланс счёта", fmt(accountBalance(a.id)))
-  ).join("");
+    const accountRows = db.accounts.map(a => `
+    <button type="button"
+      class="item account-card"
+      data-account-id="${escapeHTML(a.id)}">
+      <span class="item-content">
+        <strong>${escapeHTML(a.name)}</strong>
+        <small>Баланс счёта</small>
+      </span>
+      <span class="account-card-value">
+        <strong>${escapeHTML(fmt(accountBalance(a.id)))}</strong>
+        <small>Подробнее →</small>
+      </span>
+    </button>
+  `).join("");
 
   if ($("#accountList")) {
     $("#accountList").innerHTML = accountRows || "Счетов пока нет.";

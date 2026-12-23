@@ -684,50 +684,194 @@ $("#moneyType").addEventListener("change", fillSelects);
 $("#moneyForm").elements.date.value = today();
 $("#moneyForm").elements.currency.value = db.currency;
 
+
 function openMoneyEditor(id) {
   const item = db.money.find(x => x.id === id);
   if (!item) return;
 
-  const type = prompt("Тип: income или expense", item.type);
-  if (type === null) return;
-  if (!["income", "expense"].includes(type)) {
-    return alert("Тип должен быть income или expense.");
+  document.getElementById("moneyEditorOverlay")?.remove();
+
+  const overlay = document.createElement("div");
+  overlay.id = "moneyEditorOverlay";
+
+  const currencies = [
+    "PLN", "EUR", "USD", "GBP", "CHF",
+    "CZK", "BTC", "ETH", "XAU"
+  ];
+
+  const accounts = db.accounts.map(a =>
+    `<option value="${escapeHTML(a.id)}"
+      ${a.id === item.accountId ? "selected" : ""}>
+      ${escapeHTML(a.name)}
+    </option>`
+  ).join("");
+
+  overlay.innerHTML = `
+    <div style="
+      position:fixed; inset:0; z-index:99999;
+      background:rgba(0,0,0,.7);
+      display:flex; align-items:center;
+      justify-content:center; padding:16px;
+      overflow:auto;
+    ">
+      <div id="moneyEditorPanel" style="
+        background:var(--card,#fff);
+        color:var(--text,#17231d);
+        width:100%; max-width:480px;
+        max-height:90vh; overflow-y:auto;
+        padding:22px; border-radius:20px;
+        box-sizing:border-box;
+      ">
+        <h2 style="margin-top:0">Редактировать операцию</h2>
+
+        <form id="moneyEditorForm">
+
+          <label>Тип операции
+            <select name="type" id="editorType">
+              <option value="income"
+                ${item.type === "income" ? "selected" : ""}>
+                Доход
+              </option>
+              <option value="expense"
+                ${item.type === "expense" ? "selected" : ""}>
+                Расход
+              </option>
+            </select>
+          </label>
+
+          <label>Сумма
+            <input name="amount" type="number"
+              min="0.01" step="0.01" required
+              value="${Number(item.amount)}">
+          </label>
+
+          <label>Валюта
+            <select name="currency">
+              ${currencies.map(c =>
+                `<option value="${c}"
+                  ${c === (item.currency || db.currency) ? "selected" : ""}>
+                  ${c}
+                </option>`
+              ).join("")}
+            </select>
+          </label>
+
+          <label>Категория
+            <select name="category" id="editorCategory" required>
+            </select>
+          </label>
+
+          <label>Счёт
+            <select name="accountId" required>
+              ${accounts}
+            </select>
+          </label>
+
+          <label>Дата
+            <input name="date" type="date" required
+              value="${escapeHTML(item.date || today())}">
+          </label>
+
+          <label>Комментарий
+            <textarea name="memo" rows="3"
+              placeholder="Комментарий">${escapeHTML(item.memo || "")}</textarea>
+          </label>
+
+          <div style="
+            display:flex; gap:10px;
+            margin-top:22px;
+          ">
+            <button type="button" id="editorCancel"
+              class="secondary" style="flex:1">
+              Отмена
+            </button>
+
+            <button type="submit"
+              class="primary" style="flex:1">
+              Сохранить
+            </button>
+          </div>
+
+          <button type="button" id="editorDelete"
+            style="
+              width:100%; margin-top:12px;
+              background:#f8e5e2; color:#a83225;
+            ">
+            Удалить операцию
+          </button>
+
+        </form>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+
+  const form = overlay.querySelector("#moneyEditorForm");
+  const typeSelect = overlay.querySelector("#editorType");
+  const categorySelect = overlay.querySelector("#editorCategory");
+
+  function updateCategories() {
+    const categories = db.categories[typeSelect.value] || [];
+    const current = item.category;
+
+    categorySelect.innerHTML = [
+      ...new Set([
+        ...categories,
+        ...(typeSelect.value === item.type && current ? [current] : [])
+      ])
+    ].map(c =>
+      `<option value="${escapeHTML(c)}">${escapeHTML(c)}</option>`
+    ).join("");
+
+    if (typeSelect.value === item.type) {
+      categorySelect.value = current;
+    }
   }
 
-  const amount = prompt("Сумма", item.amount);
-  if (amount === null) return;
-  if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) {
-    return alert("Некорректная сумма.");
-  }
+  updateCategories();
 
-  const category = prompt("Категория", item.category || "");
-  if (category === null) return;
+  typeSelect.addEventListener("change", updateCategories);
 
-  const date = prompt("Дата (ГГГГ-ММ-ДД)", item.date || today());
-  if (date === null) return;
+  overlay.querySelector("#editorCancel").onclick = () => {
+    overlay.remove();
+  };
 
-  const memo = prompt("Комментарий", item.memo || "");
-  if (memo === null) return;
+  form.onsubmit = event => {
+    event.preventDefault();
 
-  const accountId = prompt(
-    "ID счёта: " + db.accounts.map(a => `${a.name} = ${a.id}`).join("; "),
-    item.accountId || "mbank"
-  );
-  if (accountId === null) return;
+    const data = Object.fromEntries(new FormData(form));
+    const amount = Number(data.amount);
 
-  if (!account(accountId)) return alert("Такого счёта нет.");
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return alert("Укажи корректную сумму.");
+    }
 
-  Object.assign(item, {
-    type,
-    amount: Number(amount),
-    category,
-    date,
-    memo,
-    accountId
-  });
+    if (!account(data.accountId)) {
+      return alert("Выбери существующий счёт.");
+    }
 
-  save();
+    Object.assign(item, {
+      type: data.type,
+      amount,
+      currency: data.currency,
+      category: data.category,
+      accountId: data.accountId,
+      date: data.date,
+      memo: data.memo.trim()
+    });
+
+    overlay.remove();
+    save();
+  };
+
+  overlay.querySelector("#editorDelete").onclick = () => {
+    if (!confirm("Удалить эту операцию?")) return;
+    overlay.remove();
+    remove("money", id);
+  };
 }
+
 
 $("#moneyForm").onsubmit = event => {
   event.preventDefault();

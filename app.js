@@ -169,7 +169,122 @@ function tab(name) {
   closeMenu();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
+/* ПОДРОБНОСТИ СЧЁТА */
 
+function openAccountDetail(id) {
+  const selected = account(id);
+  if (!selected) return;
+
+  const month = today().slice(0, 7);
+
+  const monthly = db.money.filter(x =>
+    x.accountId === id &&
+    (x.date || "").slice(0, 7) === month
+  );
+
+  const income = monthly
+    .filter(x => x.type === "income")
+    .reduce((sum, x) => sum + Number(x.amount || 0), 0);
+
+  const expense = monthly
+    .filter(x => x.type === "expense")
+    .reduce((sum, x) => sum + Number(x.amount || 0), 0);
+
+  $("#accountDetailTitle").textContent = selected.name;
+  $("#accountDetailBalance").textContent = fmt(accountBalance(id));
+
+  $("#accountDetailOpening").textContent =
+    "Начальный баланс: " + fmt(selected.balance);
+
+  $("#accountDetailIncome").textContent = fmt(income);
+  $("#accountDetailExpense").textContent = fmt(expense);
+
+  const entries = [
+    ...db.money
+      .filter(x => x.accountId === id)
+      .map(x => ({
+        date: x.date || "",
+        title: (x.type === "income" ? "Доход" : "Расход") +
+          " · " + (x.category || "Без категории"),
+        description: x.memo || "Операция по счёту",
+        amount: Number(x.amount || 0),
+        currency: x.currency || db.currency,
+        incoming: x.type === "income",
+        id: x.id
+      })),
+
+    ...db.transfers
+      .filter(x => x.from === id || x.to === id)
+      .map(x => {
+        const incoming = x.to === id;
+        const other = incoming ? x.from : x.to;
+
+        return {
+          date: x.date || "",
+          title: incoming ? "Входящий перевод" : "Исходящий перевод",
+          description: account(other)?.name || "Другой счёт",
+          amount: Number(x.amount || 0),
+          currency: db.currency,
+          incoming
+        };
+      })
+  ].sort((a, b) => b.date.localeCompare(a.date));
+
+  $("#accountDetailHistory").innerHTML = entries.length
+    ? entries.map(x => `
+      <div class="item">
+        <div class="item-content">
+          <strong>${escapeHTML(x.title)}</strong>
+          <small>${escapeHTML(x.date)} · ${escapeHTML(x.description)}</small>
+          ${x.id ? `
+            <button type="button" class="secondary"
+              onclick="openMoneyEditor('${escapeHTML(x.id)}')">
+              Изменить операцию
+            </button>
+          ` : ""}
+        </div>
+        <strong>
+          ${x.incoming ? "+" : "−"}${escapeHTML(
+            fmt(Math.abs(x.amount), x.currency)
+          )}
+        </strong>
+      </div>
+    `).join("")
+    : '<div class="empty">Операций пока нет.</div>';
+
+  $("#accountActionIncome").onclick = () => {
+    tab("money");
+    $("#accountSelect").value = id;
+    $("#moneyType").value = "income";
+    $("#moneyType").dispatchEvent(new Event("change"));
+    $("#moneyForm").scrollIntoView({ behavior: "smooth" });
+  };
+
+  $("#accountActionExpense").onclick = () => {
+    tab("money");
+    $("#accountSelect").value = id;
+    $("#moneyType").value = "expense";
+    $("#moneyType").dispatchEvent(new Event("change"));
+    $("#moneyForm").scrollIntoView({ behavior: "smooth" });
+  };
+
+  $("#accountActionTransfer").onclick = () => {
+    tab("money");
+    $("#transferFrom").value = id;
+    $("#transferAmount").focus();
+  };
+
+  tab("accountDetail");
+}
+
+$("#accountList")?.addEventListener("click", event => {
+  const item = event.target.closest("[data-account-id]");
+  if (item) openAccountDetail(item.dataset.accountId);
+});
+
+$("#backToHome")?.addEventListener("click", () => {
+  tab("home");
+});
 /* МЕНЮ */
 
 function openMenu() {
